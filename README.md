@@ -10,8 +10,14 @@ Stack: **React + Vite** (frontend), **Express** (backend REST), **Prisma + SQLit
 - `prisma/migrations/`: migraciones SQL generadas por Prisma Migrate.
 - `prisma/seed.js`: datos iniciales (usuarios con contraseña, locales, campañas versionadas, objetivos y contenidos).
 - `src/server/auth.js`: autenticación con scrypt y tokens HMAC; autorización por rol.
+- `src/server/validation.js`: reglas y mensajes de validación del servidor para login, locales, campañas, archivos y parámetros.
+- `src/server/permissions.js`: matriz única de permisos por rol (RBAC).
 - `src/server/core-service.js`: reglas de campañas, validación de archivos, image targets, telemetría y los 7 indicadores operativos (Tabla 2.7).
 - `src/server/app.js`: API REST (pública, autenticación, administración y telemetría), QR público, rate limiting y cabeceras de seguridad.
+- `client/src/validation.js`: validación de formularios en el cliente con avisos por campo.
+- `client/src/permissions.js`: utilidades de interfaz que consumen los permisos devueltos por la API.
+- `client/src/views/Assets.jsx`: carga de image targets y medios para Producción y Diseño.
+- `client/src/views/Health.jsx`: diagnóstico operativo para Tecnología y Operaciones.
 - `client/src/webar/capabilities.js`: detección de HTTPS, WebGL, WebAssembly SIMD, versión de iOS y navegador embebido.
 - `client/src/webar/loadEngine.js`: carga reintentable del motor y del chunk de Image Tracking.
 - `client/src/webar/WebARController.js`: ciclo de vida del motor, cámara trasera, contenido por target, video compatible con iOS y telemetría.
@@ -45,9 +51,23 @@ Abre http://localhost:5173. El frontend de desarrollo proxifica `/api`, `/image-
 |---|---|---|
 | `marketing` | `marketing123` | Dirección de Marketing |
 | `gerencia` | `gerencia123` | Gerencia |
+| `produccion` | `produccion123` | Producción y Diseño |
+| `tecnologia` | `tecnologia123` | Tecnología y Operaciones |
 | `community` | `community123` | Community Manager |
 
-Cambia estas contraseñas y `AUTH_SECRET` antes de cualquier uso real. Para una demostración sin login, define `AUTH_DISABLED=true` en el servidor.
+Cambia estas contraseñas y `AUTH_SECRET` antes de cualquier uso real. Para una demostración sin login, define `AUTH_DISABLED=true` en el servidor (usa el rol Dirección de Marketing).
+
+### Funcionalidades por rol
+
+| Rol | Funcionalidades principales |
+|---|---|
+| Dirección de Marketing | Crear y editar campañas y locales; editar contenido y textos de las campañas; ver campañas, reportes y afiches. |
+| Gerencia | Aprobar/publicar y archivar campañas; ver campañas, versiones y reportes. |
+| Producción y Diseño | Generar image targets y subir medios AR; ver campañas, afiches y reportes. |
+| Community Manager | Solo lectura de campañas, locales y reportes; probar la experiencia AR. |
+| Tecnología y Operaciones | Ver reportes, todas las versiones y el estado del sistema; probar la experiencia AR. |
+
+Los botones y formularios se ocultan según el rol, pero la autoridad real se verifica en cada endpoint del servidor. Todas las campañas nuevas deben tener `fecha_inicio` igual o posterior a hoy; el servidor y el cliente muestran avisos explícitos para fechas pasadas, fin anterior al inicio, campos obligatorios, URLs CTA, WhatsApp y archivos inválidos.
 
 ### Probar desde el celular
 
@@ -99,7 +119,7 @@ npm test
 npm run build
 ```
 
-La suite `tests/istqb-validation.test.js` usa una base SQLite de prueba con migraciones y cubre reglas de publicación, RBAC, validación de archivos, deduplicación, intervalos de seguimiento, versionado y campañas vencidas.
+La suite `tests/istqb-validation.test.js` usa una base SQLite de prueba con migraciones y sus 21 casos cubren reglas de publicación, RBAC, validación de formularios y fechas, validación de archivos, deduplicación, intervalos de seguimiento, versionado y campañas vencidas.
 
 ## Limitaciones documentadas
 
