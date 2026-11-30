@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api.js'
-
-const RUBROS = ['Gastronomía', 'Retail / Moda', 'Entretenimiento / Cine', 'Servicios / Oficinas']
+import { RUBROS, hasErrors, validateLocalInput } from '../validation.js'
 
 export default function StoreModal({ editing, onClose, onSaved }) {
   const [form, setForm] = useState(() =>
@@ -15,14 +14,21 @@ export default function StoreModal({ editing, onClose, onSaved }) {
         }
       : { nombre: '', rubro: 'Gastronomía', ubicacion: '', whatsapp: '', descripcion: '' }
   )
+  const [fieldErrors, setFieldErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState(null)
 
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const set = (key) => (event) => {
+    const value = event.target.value
+    setForm((current) => ({ ...current, [key]: value }))
+    setFieldErrors((current) => ({ ...current, [key]: undefined }))
+  }
 
   async function handleSave() {
-    if (!form.nombre.trim()) {
-      setErr('El nombre es obligatorio.')
+    const errors = validateLocalInput(form)
+    setFieldErrors(errors)
+    if (hasErrors(errors)) {
+      setErr('Corrige los campos marcados antes de guardar el local.')
       return
     }
     setSaving(true)
@@ -31,9 +37,9 @@ export default function StoreModal({ editing, onClose, onSaved }) {
       const data = {
         nombre: form.nombre.trim(),
         rubro: form.rubro,
-        ubicacion: form.ubicacion,
-        contacto_whatsapp: form.whatsapp,
-        descripcion: form.descripcion,
+        ubicacion: form.ubicacion.trim() || 'Planta baja',
+        contacto_whatsapp: form.whatsapp.trim(),
+        descripcion: form.descripcion.trim(),
       }
       if (editing) {
         await api.updateLocal(editing.id, data)
@@ -62,11 +68,22 @@ export default function StoreModal({ editing, onClose, onSaved }) {
         <div className="px-6 py-5 space-y-4">
           {err && <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">{err}</div>}
 
-          <Field label="Nombre">
-            <input value={form.nombre} onChange={set('nombre')} className={inputCls} placeholder="Ej. Café Altura" />
+          <Field label="Nombre" error={fieldErrors.nombre}>
+            <input
+              value={form.nombre}
+              onChange={set('nombre')}
+              className={fieldCls(fieldErrors.nombre)}
+              aria-invalid={Boolean(fieldErrors.nombre)}
+              placeholder="Ej. Café Altura"
+            />
           </Field>
-          <Field label="Rubro">
-            <select value={form.rubro} onChange={set('rubro')} className={inputCls}>
+          <Field label="Rubro" error={fieldErrors.rubro}>
+            <select
+              value={form.rubro}
+              onChange={set('rubro')}
+              className={fieldCls(fieldErrors.rubro)}
+              aria-invalid={Boolean(fieldErrors.rubro)}
+            >
               {RUBROS.map((r) => (
                 <option key={r} value={r}>
                   {r}
@@ -74,14 +91,32 @@ export default function StoreModal({ editing, onClose, onSaved }) {
               ))}
             </select>
           </Field>
-          <Field label="Ubicación en el mall">
-            <input value={form.ubicacion} onChange={set('ubicacion')} className={inputCls} placeholder="Ej. Planta baja" />
+          <Field label="Ubicación en el mall" error={fieldErrors.ubicacion}>
+            <input
+              value={form.ubicacion}
+              onChange={set('ubicacion')}
+              className={fieldCls(fieldErrors.ubicacion)}
+              aria-invalid={Boolean(fieldErrors.ubicacion)}
+              placeholder="Ej. Planta baja"
+            />
           </Field>
-          <Field label="WhatsApp de contacto">
-            <input value={form.whatsapp} onChange={set('whatsapp')} className={inputCls} placeholder="+591 …" />
+          <Field label="WhatsApp de contacto" error={fieldErrors.whatsapp}>
+            <input
+              value={form.whatsapp}
+              onChange={set('whatsapp')}
+              className={fieldCls(fieldErrors.whatsapp)}
+              aria-invalid={Boolean(fieldErrors.whatsapp)}
+              placeholder="+591 4 4480000"
+            />
           </Field>
-          <Field label="Descripción">
-            <textarea value={form.descripcion} onChange={set('descripcion')} rows={3} className={inputCls} />
+          <Field label="Descripción" error={fieldErrors.descripcion}>
+            <textarea
+              value={form.descripcion}
+              onChange={set('descripcion')}
+              rows={3}
+              className={fieldCls(fieldErrors.descripcion)}
+              aria-invalid={Boolean(fieldErrors.descripcion)}
+            />
           </Field>
         </div>
 
@@ -89,7 +124,11 @@ export default function StoreModal({ editing, onClose, onSaved }) {
           <button onClick={onClose} className="px-4 py-2.5 rounded-xl border border-[#dcdad2] text-sm font-semibold">
             Cancelar
           </button>
-          <button onClick={handleSave} disabled={saving} className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50">
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
+          >
             {saving ? 'Guardando…' : 'Guardar local'}
           </button>
         </div>
@@ -99,13 +138,18 @@ export default function StoreModal({ editing, onClose, onSaved }) {
 }
 
 const inputCls =
-  'w-full px-3.5 py-2.5 rounded-xl border border-[#dcdad2] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1b4332]/20'
+  'w-full px-3.5 py-2.5 rounded-xl border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1b4332]/20'
 
-function Field({ label, children }) {
+function fieldCls(error) {
+  return `${inputCls} ${error ? 'border-red-400' : 'border-[#dcdad2]'}`
+}
+
+function Field({ label, error, children }) {
   return (
     <div className="space-y-1.5">
       <label className="text-xs font-semibold text-[#4a5750]">{label}</label>
       {children}
+      {error && <p className="text-[11px] text-red-700">{error}</p>}
     </div>
   )
 }
