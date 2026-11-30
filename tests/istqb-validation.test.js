@@ -81,7 +81,7 @@ async function runValidationSuite() {
             target: { target_id: 'TGT-01', nombre_tecnico: 'afiche-invierno', image_path: 'img.png', properties: {} },
             content: { media_url: 'video.mp4', condiciones_texto: '2x1 en cafés' },
           },
-          'DIRECCION_MARKETING',
+          'GERENCIA',
           '2026-11-10'
         ),
       /vencido/i
@@ -103,7 +103,7 @@ async function runValidationSuite() {
             target: null,
             content: { media_url: 'video.mp4', condiciones_texto: 'Condiciones' },
           },
-          'DIRECCION_MARKETING',
+          'GERENCIA',
           '2026-11-10'
         ),
       /Imagen Objetivo/i
@@ -166,7 +166,7 @@ async function runValidationSuite() {
         target: { target_id: 'TGT-01', nombre_tecnico: 'afiche-gastro-01', image_path: 'l.png', properties: { width: 480, height: 640 } },
         content: { media_url: 'spot.mp4', condiciones_texto: 'Válido de lunes a jueves de 18:00 a 21:00.' },
       },
-      'DIRECCION_MARKETING',
+      'GERENCIA',
       '2026-11-10'
     )
 
@@ -212,7 +212,7 @@ async function runValidationSuite() {
         target: { target_id: 'TGT-01', nombre_tecnico: 'afiche-gastro-01', image_path: 'l.png', properties: { width: 480, height: 640 } },
         content: { media_url: 'spot_v2.mp4', condiciones_texto: 'Nuevas condiciones extendidas hasta las 22:00.' },
       },
-      'DIRECCION_MARKETING',
+      'GERENCIA',
       '2026-11-10'
     )
 
@@ -262,6 +262,129 @@ async function runValidationSuite() {
     assert.ok(active.imageTargetData.length > 0)
     assert.ok(active.imageTargetData[0].imagePath.startsWith('/image-targets/'))
     assert.strictEqual(active.imageTargetData[0].targetId, 'TGT-01')
+  })
+
+  const tomorrowISO = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const laterISO = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const yesterdayISO = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const baseCampaign = (overrides = {}) => ({
+    campaign_id: 'CMP-VALIDACION',
+    local_id: localId,
+    nombre: 'Campaña de validación',
+    estado: 'EN_PREPARACION',
+    fecha_inicio: tomorrowISO,
+    fecha_fin: laterISO,
+    target: { target_id: 'TGT-VAL', nombre_tecnico: 'afiche-val', image_path: 'l.png', properties: {} },
+    content: { media_url: '/media/promo.png', condiciones_texto: 'Condiciones de prueba' },
+    ...overrides,
+  })
+
+  // PRUEBA 12: fecha de inicio en el pasado
+  await recordTest('TC-12', 'Rechazar campaña cuya fecha de inicio es anterior a hoy', async () => {
+    await assert.rejects(
+      () => service.saveCampaign(baseCampaign({ campaign_id: 'CMP-PASADO', fecha_inicio: yesterdayISO }), 'DIRECCION_MARKETING'),
+      /anterior a hoy/i
+    )
+  })
+
+  // PRUEBA 13: fecha de fin anterior al inicio
+  await recordTest('TC-13', 'Rechazar fecha de fin anterior a la fecha de inicio', async () => {
+    await assert.rejects(
+      () => service.saveCampaign(baseCampaign({ campaign_id: 'CMP-FIN', fecha_fin: yesterdayISO }), 'DIRECCION_MARKETING'),
+      /anterior a la fecha de inicio/i
+    )
+  })
+
+  // PRUEBA 14: campos obligatorios de texto
+  await recordTest('TC-14', 'Rechazar título de campaña vacío con mensaje explicito', async () => {
+    await assert.rejects(
+      () => service.saveCampaign(baseCampaign({ campaign_id: 'CMP-SIN-NOMBRE', nombre: '   ' }), 'DIRECCION_MARKETING'),
+      /obligatorio/i
+    )
+  })
+
+  // PRUEBA 15: URL del CTA
+  await recordTest('TC-15', 'Rechazar URL del CTA que no usa http/https', async () => {
+    await assert.rejects(
+      () =>
+        service.saveCampaign(
+          baseCampaign({
+            campaign_id: 'CMP-CTA',
+            content: {
+              media_url: '/media/promo.png',
+              condiciones_texto: 'Condiciones de prueba',
+              cta_secundaria_url: 'ftp://no-valido',
+            },
+          }),
+          'DIRECCION_MARKETING'
+        ),
+      /CTA secundario/i
+    )
+  })
+
+  // PRUEBA 16: WhatsApp del local
+  await recordTest('TC-16', 'Rechazar WhatsApp de contacto con formato invalido', async () => {
+    await assert.rejects(
+      () =>
+        service.registerLocal(
+          {
+            nombre: 'Local con WhatsApp invalido',
+            rubro: 'Gastronomía',
+            ubicacion: 'Planta baja',
+            contacto_whatsapp: 'abc',
+          },
+          'DIRECCION_MARKETING'
+        ),
+      /WhatsApp/i
+    )
+  })
+
+  // PRUEBA 17: RBAC - Community no crea campañas
+  await recordTest('TC-17', 'Denegar creación de campaña al rol Community Manager', async () => {
+    await assert.rejects(
+      () => service.saveCampaign(baseCampaign({ campaign_id: 'CMP-COM' }), 'COMMUNITY_MANAGER'),
+      /Acceso denegado \(403\)/
+    )
+  })
+
+  // PRUEBA 18: RBAC - solo Gerencia publica
+  await recordTest('TC-18', 'Reservar la publicación de campañas para Gerencia', async () => {
+    await assert.rejects(
+      () =>
+        service.saveCampaign(
+          baseCampaign({ campaign_id: 'CMP-MKT-PUB', estado: 'PUBLICADA' }),
+          'DIRECCION_MARKETING'
+        ),
+      /Solo Gerencia/i
+    )
+    assert.doesNotThrow(() => service.authorizeAdminOperation('GERENCIA', 'updateCampaignStatus'))
+  })
+
+  // PRUEBA 19: RBAC - Producción gestiona assets, Community no
+  await recordTest('TC-19', 'Permitir image targets y medios solo a Producción y Diseño', async () => {
+    assert.strictEqual(service.authorizeAdminOperation('PRODUCCION_DISENO', 'createImageTarget'), true)
+    assert.strictEqual(service.authorizeAdminOperation('PRODUCCION_DISENO', 'storeMedia'), true)
+    assert.throws(
+      () => service.authorizeAdminOperation('COMMUNITY_MANAGER', 'storeMedia'),
+      /Acceso denegado \(403\)/
+    )
+  })
+
+  // PRUEBA 20: RBAC - Tecnología y Operaciones ve telemetría del sistema
+  await recordTest('TC-20', 'Reservar el diagnóstico del sistema para Tecnología y Operaciones', async () => {
+    assert.strictEqual(service.authorizeAdminOperation('TECNOLOGIA_OPERACIONES', 'viewHealth'), true)
+    assert.throws(() => service.authorizeAdminOperation('COMMUNITY_MANAGER', 'viewHealth'), /Acceso denegado \(403\)/)
+    const health = await service.getSystemHealth()
+    assert.strictEqual(health.ok, true)
+    assert.ok(health.eventos >= 1)
+  })
+
+  // PRUEBA 21: RBAC - Gerencia no guarda borradores, solo aprueba/publica
+  await recordTest('TC-21', 'Reservar los borradores de campaña para Dirección de Marketing', async () => {
+    await assert.rejects(
+      () => service.saveCampaign(baseCampaign({ campaign_id: 'CMP-GER-BORRADOR' }), 'GERENCIA'),
+      /Solo Dirección de Marketing/i
+    )
   })
 
   await prisma.$disconnect()
