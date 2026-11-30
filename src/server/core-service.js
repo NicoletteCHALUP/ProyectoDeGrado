@@ -9,8 +9,16 @@ const path = require('path')
 const fs = require('fs')
 const { getPrismaClient } = require('./db')
 const { verifyPassword } = require('./auth')
+const { assertCan, can } = require('./permissions')
+const {
+  validateLoginInput,
+  validateLocalInput,
+  validateCampaignInput,
+  validateContentUpdate,
+  validateCampaignIdParam,
+  validateDateQuery,
+} = require('./validation')
 
-const ALLOWED_ROLES_FOR_MUTATION = new Set(['DIRECCION_MARKETING', 'GERENCIA'])
 const EVENT_TYPES = new Set([
   'SESSION_OPEN',
   'CAMERA_READY',
@@ -150,12 +158,7 @@ class PaseoAranjuezCoreService {
    * Control de autorización RBAC en cada operación (Sección 2.10.1 OWASP)
    */
   authorizeAdminOperation(userRole, operationName) {
-    if (!ALLOWED_ROLES_FOR_MUTATION.has(userRole)) {
-      const err = new Error(`Acceso denegado (403): El rol '${userRole}' no está autorizado para ejecutar '${operationName}'.`)
-      err.statusCode = 403
-      throw err
-    }
-    return true
+    return assertCan(userRole, operationName)
   }
 
   /**
@@ -163,10 +166,10 @@ class PaseoAranjuezCoreService {
    * Devuelve los datos públicos del usuario o null.
    */
   async authenticateAdmin(usuario, password) {
-    if (!usuario || !password) return null
-    const user = await this.prisma.usuarioAdministrativo.findUnique({ where: { usuario } })
+    const credentials = validateLoginInput({ usuario, password })
+    const user = await this.prisma.usuarioAdministrativo.findUnique({ where: { usuario: credentials.usuario } })
     if (!user || !user.activo || !user.passwordHash) return null
-    if (!verifyPassword(password, user.passwordHash)) return null
+    if (!verifyPassword(credentials.password, user.passwordHash)) return null
     return {
       id: user.id,
       usuario: user.usuario,
@@ -214,18 +217,9 @@ class PaseoAranjuezCoreService {
 
   async registerLocal(localData, userRole = 'DIRECCION_MARKETING') {
     this.authorizeAdminOperation(userRole, 'registerLocal')
-    if (!localData.nombre || !localData.rubro) {
-      throw new Error('Datos obligatorios del local incompletos.')
-    }
+    const data = validateLocalInput(localData)
     return this.prisma.local.create({
-      data: {
-        nombre: localData.nombre,
-        rubro: localData.rubro,
-        ubicacion: localData.ubicacion || 'Planta baja',
-        whatsapp: localData.contacto_whatsapp || localData.whatsapp || '',
-        descripcion: localData.descripcion || null,
-        activo: localData.activo !== false,
-      },
+      data: { ...data, activo: localData.activo !== false },
     })
   }
 
@@ -243,14 +237,21 @@ class PaseoAranjuezCoreService {
 
   async updateLocal(id, data, userRole = 'DIRECCION_MARKETING') {
     this.authorizeAdminOperation(userRole, 'updateLocal')
+    const clean = validateLocalInput({
+      nombre: data.nombre,
+      rubro: data.rubro,
+      ubicacion: data.ubicacion,
+      contacto_whatsapp: data.whatsapp ?? data.contacto_whatsapp,
+      descripcion: data.descripcion,
+    })
     return this.prisma.local.update({
       where: { id },
       data: {
-        nombre: data.nombre,
-        rubro: data.rubro,
-        ubicacion: data.ubicacion,
-        whatsapp: data.whatsapp,
-        descripcion: data.descripcion,
+        nombre: clean.nombre,
+        rubro: clean.rubro,
+        ubicacion: clean.ubicacion,
+        whatsapp: clean.whatsapp,
+        descripcion: clean.descripcion,
       },
     })
   }
@@ -264,6 +265,10 @@ class PaseoAranjuezCoreService {
    */
   async saveCampaign(campaignInput, userRole = 'DIRECCION_MARKETING', referenceDateStr = null) {
     this.authorizeAdminOperation(userRole, 'saveCampaign')
+    const valid = validateCampaignInput(campaignInput, {
+      enforceFutureStart: !referenceDateStr,
+      referenceDate: referenceDateStr ? parseDate(referenceDateStr) : null,
+    })
     const {
       campaign_id,
       local_id,
@@ -273,13 +278,17 @@ class PaseoAranjuezCoreService {
       fecha_fin,
       target,
       content,
-    } = campaignInput
+    } = valid
 
-    if (!campaign_id || !local_id || !nombre) {
-      throw new Error('Datos obligatorios de la campaña incompletos.')
+    if (estado === 'EN_PREPARACION' && !can(userRole, 'updateCampaignContent')) {
+      const err = new Error('Solo Dirección de Marketing puede guardar campañas en preparación.')
+      err.statusCode = 403
+      throw err
     }
-    if (!CAMPAIGN_STATES.includes(estado)) {
-      throw new Error(`Estado de campaña inválido: ${estado}.`)
+    if (estado === 'PUBLICADA' && !can(userRole, 'updateCampaignStatus')) {
+      const err = new Error('Solo Gerencia puede publicar una campaña. Guárdala en preparación para su aprobación.')
+      err.statusCode = 403
+      throw err
     }
 
     const local = await this.prisma.local.findUnique({ where: { id: local_id } })
@@ -291,12 +300,6 @@ class PaseoAranjuezCoreService {
 
     const inicio = parseDate(fecha_inicio)
     const fin = parseDate(fecha_fin)
-    if (!inicio || !fin) {
-      throw new Error('Las fechas de vigencia son obligatorias.')
-    }
-    if (fin < inicio) {
-      throw new Error('La fecha de fin no puede ser anterior a la fecha de inicio.')
-    }
 
     const referenceDate = referenceDateStr ? parseDate(referenceDateStr) : new Date()
     if (estado === 'PUBLICADA') {
@@ -554,12 +557,14 @@ class PaseoAranjuezCoreService {
   }
 
   async getActiveCampaignForVisitor(campaignId, referenceDateStr = null) {
-    const versions = await this.listCampaignVersions(campaignId)
+    const cleanCampaignId = validateCampaignIdParam(campaignId)
+    const cleanDate = validateDateQuery(referenceDateStr, 'La fecha de consulta')
+    const versions = await this.listCampaignVersions(cleanCampaignId)
     if (!versions.length) {
       return { found: false, status: 'NOT_FOUND', message: 'Campaña no registrada.' }
     }
     const latest = versions[0]
-    const referenceDate = referenceDateStr ? parseDate(referenceDateStr) : new Date()
+    const referenceDate = cleanDate ? parseDate(cleanDate) : new Date()
     const fechaInicio = parseDate(latest.fecha_inicio)
     const fechaFin = parseDate(latest.fecha_fin)
 
@@ -803,7 +808,12 @@ class PaseoAranjuezCoreService {
 
   async updateCampaignStatus(campaignId, estado, userRole = 'DIRECCION_MARKETING') {
     this.authorizeAdminOperation(userRole, 'updateCampaignStatus')
-    if (!CAMPAIGN_STATES.includes(estado)) throw new Error(`Estado de campaña inválido: ${estado}.`)
+    validateCampaignIdParam(campaignId)
+    if (!CAMPAIGN_STATES.includes(estado)) {
+      const err = new Error(`El estado '${estado}' no es válido. Usa EN_PREPARACION, PUBLICADA, ARCHIVADA o VENCIDA.`)
+      err.statusCode = 400
+      throw err
+    }
 
     const latest = await this.prisma.campana.findFirst({
       where: { campaignId },
@@ -840,6 +850,8 @@ class PaseoAranjuezCoreService {
 
   async updateCampaignContent(campaignId, content = {}, userRole = 'DIRECCION_MARKETING') {
     this.authorizeAdminOperation(userRole, 'updateCampaignContent')
+    validateCampaignIdParam(campaignId)
+    const cleanContent = validateContentUpdate(content)
     const latest = await this.prisma.campana.findFirst({
       where: { campaignId },
       orderBy: { version: 'desc' },
@@ -854,22 +866,33 @@ class PaseoAranjuezCoreService {
     if (!current) {
       throw new Error('La campaña no tiene un contenido registrado que actualizar.')
     }
-    const mediaUrl = content.media_url || content.mediaUrl || current.mediaUrl
+    const mediaUrl = cleanContent.media_url || current.mediaUrl
     assertMediaAsset(mediaUrl)
     await this.prisma.contenido.update({
       where: { id: current.id },
       data: {
         mediaUrl,
-        mediaMimeType: content.media_mime_type || content.mediaMimeType || current.mediaMimeType,
-        mediaSizeBytes: content.media_size_bytes || content.mediaSizeBytes || current.mediaSizeBytes,
-        tituloPromocion: content.titulo_promocion || content.tituloPromocion || current.tituloPromocion,
-        condicionesTexto: content.condiciones_texto || content.condicionesTexto || current.condicionesTexto,
-        ctaPrimariaLabel: content.cta_primaria_label || content.ctaPrimariaLabel || current.ctaPrimariaLabel,
-        ctaSecundariaLabel: content.cta_secundaria_label || content.ctaSecundariaLabel || current.ctaSecundariaLabel,
-        ctaSecundariaUrl: content.cta_secundaria_url || content.ctaSecundariaUrl || current.ctaSecundariaUrl,
+        mediaMimeType: cleanContent.media_mime_type || current.mediaMimeType,
+        mediaSizeBytes: cleanContent.media_size_bytes || current.mediaSizeBytes,
+        tituloPromocion: cleanContent.titulo_promocion || current.tituloPromocion,
+        condicionesTexto: cleanContent.condiciones_texto || current.condicionesTexto,
+        ctaPrimariaLabel: cleanContent.cta_primaria_label || current.ctaPrimariaLabel,
+        ctaSecundariaLabel: cleanContent.cta_secundaria_label || current.ctaSecundariaLabel,
+        ctaSecundariaUrl: cleanContent.cta_secundaria_url || current.ctaSecundariaUrl,
       },
     })
     return this.getCampaignById(campaignId, latest.version)
+  }
+
+  /** Diagnóstico operativo disponible solo para Tecnología y Operaciones. */
+  async getSystemHealth() {
+    return {
+      ok: true,
+      locales: await this.prisma.local.count(),
+      campanas: await this.prisma.campana.count(),
+      sesiones: await this.prisma.sesion.count(),
+      eventos: await this.prisma.evento.count(),
+    }
   }
 }
 
