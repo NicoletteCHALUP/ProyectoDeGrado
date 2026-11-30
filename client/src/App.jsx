@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Sidebar from './components/Sidebar.jsx'
+import Sidebar, { visibleNavItems } from './components/Sidebar.jsx'
 import Overview from './views/Overview.jsx'
 import Campaigns from './views/Campaigns.jsx'
 import Stores from './views/Stores.jsx'
+import Assets from './views/Assets.jsx'
 import Reports from './views/Reports.jsx'
+import Health from './views/Health.jsx'
 import HowToTest from './views/HowToTest.jsx'
 import CampaignModal from './components/CampaignModal.jsx'
 import StoreModal from './components/StoreModal.jsx'
@@ -13,12 +15,15 @@ import PosterModal from './components/PosterModal.jsx'
 import LoginScreen from './components/LoginScreen.jsx'
 import PublicExperience from './components/PublicExperience.jsx'
 import { api } from './api.js'
+import { canCreateCampaign, hasCapability } from './permissions.js'
 
 const VIEW_TITLES = {
   overview: 'Vista general',
   campaigns: 'Campañas',
   stores: 'Locales comerciales',
+  assets: 'Producción AR',
   reports: 'Reportes',
+  health: 'Estado del sistema',
   howtotest: 'Cómo probar',
 }
 
@@ -40,6 +45,7 @@ export default function App() {
   const [locales, setLocales] = useState([])
   const [campaigns, setCampaigns] = useState([])
   const [reports, setReports] = useState([])
+  const [capabilities, setCapabilities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [authState, setAuthState] = useState(publicAccess ? 'authed' : 'checking')
@@ -63,14 +69,16 @@ export default function App() {
     setLoading(true)
     setError(null)
     try {
-      const [localesData, campaignsData, reportsData] = await Promise.all([
+      const [localesData, campaignsData, reportsData, capabilitiesData] = await Promise.all([
         api.listLocales(),
         api.listCampaigns(),
         api.listReports(),
+        api.capabilities(),
       ])
       setLocales(localesData)
       setCampaigns(campaignsData)
       setReports(reportsData)
+      setCapabilities(capabilitiesData.capabilities || [])
     } catch (err) {
       setError(err.message)
     } finally {
@@ -107,6 +115,12 @@ export default function App() {
     if (authState === 'authed' && !publicAccess) refresh()
   }, [authState, publicAccess, refresh])
 
+  const allowedViews = useMemo(() => visibleNavItems(capabilities).map((item) => item.key), [capabilities])
+
+  useEffect(() => {
+    if (allowedViews.length > 0 && !allowedViews.includes(view)) setView(allowedViews[0])
+  }, [allowedViews, view])
+
   useEffect(() => {
     return () => {
       window.clearTimeout(telemetryTimer.current)
@@ -134,6 +148,38 @@ export default function App() {
 
   const handleNavigate = (nextView) => setView(nextView)
 
+  const openNewCampaign = () => {
+    if (!canCreateCampaign(capabilities)) {
+      showToast('Tu rol no puede crear campañas.')
+      return
+    }
+    setCampaignModal({ open: true, editing: null })
+  }
+
+  const openEditCampaign = (campaign) => {
+    if (!canCreateCampaign(capabilities)) {
+      showToast('Tu rol no puede editar campañas.')
+      return
+    }
+    setCampaignModal({ open: true, editing: campaign })
+  }
+
+  const openNewStore = () => {
+    if (!hasCapability(capabilities, 'registerLocal')) {
+      showToast('Tu rol no puede registrar locales.')
+      return
+    }
+    setStoreModal({ open: true, editing: null })
+  }
+
+  const openEditStore = (local) => {
+    if (!hasCapability(capabilities, 'updateLocal')) {
+      showToast('Tu rol no puede editar locales.')
+      return
+    }
+    setStoreModal({ open: true, editing: local })
+  }
+
   if (publicAccess) {
     return (
       <PublicExperience
@@ -153,7 +199,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
-      <Sidebar view={view} onNavigate={handleNavigate} user={user} onLogout={handleLogout} />
+      <Sidebar
+        view={view}
+        onNavigate={handleNavigate}
+        user={user}
+        capabilities={capabilities}
+        onLogout={handleLogout}
+      />
 
       <div className="lg:pl-64">
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -178,8 +230,10 @@ export default function App() {
                   campaigns={campaigns}
                   reports={reports}
                   locales={locales}
+                  capabilities={capabilities}
                   onNavigate={handleNavigate}
-                  onNewCampaign={() => setCampaignModal({ open: true, editing: null })}
+                  onNewCampaign={openNewCampaign}
+                  onEdit={openEditCampaign}
                   onTest={(c) => setChooser(c)}
                   onChanged={refresh}
                 />
@@ -188,8 +242,9 @@ export default function App() {
                 <Campaigns
                   campaigns={campaigns}
                   locales={locales}
-                  onNewCampaign={() => setCampaignModal({ open: true, editing: null })}
-                  onEdit={(c) => setCampaignModal({ open: true, editing: c })}
+                  capabilities={capabilities}
+                  onNewCampaign={openNewCampaign}
+                  onEdit={openEditCampaign}
                   onTest={(c) => setChooser(c)}
                   onChanged={refresh}
                 />
@@ -198,11 +253,14 @@ export default function App() {
                 <Stores
                   locales={locales}
                   campaigns={campaigns}
-                  onNew={() => setStoreModal({ open: true, editing: null })}
-                  onEdit={(l) => setStoreModal({ open: true, editing: l })}
+                  capabilities={capabilities}
+                  onNew={openNewStore}
+                  onEdit={openEditStore}
                 />
               )}
-              {view === 'reports' && <Reports reports={reports} onRefresh={refresh} />}
+              {view === 'assets' && <Assets capabilities={capabilities} showToast={showToast} />}
+              {view === 'reports' && <Reports reports={reports} capabilities={capabilities} onRefresh={refresh} />}
+              {view === 'health' && <Health />}
               {view === 'howtotest' && (
                 <HowToTest onNavigate={handleNavigate} onTest={(c) => setChooser(c)} campaigns={campaigns} />
               )}
@@ -215,6 +273,7 @@ export default function App() {
         <CampaignModal
           editing={campaignModal.editing}
           locales={locales}
+          capabilities={capabilities}
           onClose={() => setCampaignModal({ open: false, editing: null })}
           onSaved={() => {
             setCampaignModal({ open: false, editing: null })

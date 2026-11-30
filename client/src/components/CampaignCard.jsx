@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { api } from '../api.js'
+import { canChangeCampaignStatus, canEditCampaign } from '../permissions.js'
 import { statusLabel, statusClass, mediaTypeLabel, posterUrl } from '../lib.js'
 
-export default function CampaignCard({ campaign, onEdit, onTest, onChanged }) {
+export default function CampaignCard({ campaign, capabilities = [], onEdit, onTest, onChanged }) {
   const local = campaign.local || {}
   const content = campaign.content
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const canEdit = canEditCampaign(capabilities)
+  const canChangeStatus = canChangeCampaignStatus(capabilities)
 
   const changeStatus = async (estado) => {
     setBusy(true)
@@ -62,13 +65,15 @@ export default function CampaignCard({ campaign, onEdit, onTest, onChanged }) {
         >
           Probar AR
         </button>
-        <button
-          onClick={() => onEdit(campaign)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#f4f3ee] border border-[#dcdad2] text-xs font-semibold text-[#233129] transition"
-        >
-          Editar
-        </button>
-        {campaign.estado !== 'PUBLICADA' && (
+        {canEdit && onEdit && (
+          <button
+            onClick={() => onEdit(campaign)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#f4f3ee] border border-[#dcdad2] text-xs font-semibold text-[#233129] transition"
+          >
+            Editar
+          </button>
+        )}
+        {canChangeStatus && campaign.estado !== 'PUBLICADA' && (
           <button
             onClick={() => changeStatus('PUBLICADA')}
             disabled={busy}
@@ -77,7 +82,7 @@ export default function CampaignCard({ campaign, onEdit, onTest, onChanged }) {
             Publicar
           </button>
         )}
-        {campaign.estado === 'PUBLICADA' && (
+        {canChangeStatus && campaign.estado === 'PUBLICADA' && (
           <button
             onClick={() => changeStatus('ARCHIVADA')}
             disabled={busy}

@@ -1,12 +1,24 @@
+import { hasCapability, roleLabel } from '../permissions.js'
+
 const NAV_ITEMS = [
   { key: 'overview', label: 'Vista general', icon: '◧' },
-  { key: 'campaigns', label: 'Campañas', icon: '◇' },
-  { key: 'stores', label: 'Locales comerciales', icon: '⌂' },
-  { key: 'reports', label: 'Reportes', icon: '≋' },
-  { key: 'howtotest', label: 'Cómo probar', icon: '?' },
+  { key: 'campaigns', label: 'Campañas', icon: '◇', capabilities: ['viewCampaigns'] },
+  { key: 'stores', label: 'Locales comerciales', icon: '⌂', capabilities: ['viewLocales'] },
+  { key: 'assets', label: 'Producción AR', icon: '▣', capabilities: ['createImageTarget', 'storeMedia'] },
+  { key: 'reports', label: 'Reportes', icon: '≋', capabilities: ['viewReports'] },
+  { key: 'health', label: 'Estado del sistema', icon: '◉', capabilities: ['viewHealth'] },
+  { key: 'howtotest', label: 'Cómo probar', icon: '?', capabilities: ['testExperience'] },
 ]
 
-export default function Sidebar({ view, onNavigate, user, onLogout }) {
+export function visibleNavItems(capabilities = []) {
+  return NAV_ITEMS.filter(
+    (item) => !item.capabilities || item.capabilities.some((operation) => hasCapability(capabilities, operation))
+  )
+}
+
+export default function Sidebar({ view, onNavigate, user, capabilities = [], onLogout }) {
+  const items = visibleNavItems(capabilities)
+
   return (
     <aside className="fixed inset-y-0 left-0 w-64 bg-white border-r border-[#e6e4dc] hidden lg:flex flex-col z-40">
       <div className="px-5 py-6 border-b border-[#e6e4dc]">
@@ -17,7 +29,7 @@ export default function Sidebar({ view, onNavigate, user, onLogout }) {
       </div>
 
       <nav className="flex-1 px-3 py-4 space-y-1">
-        {NAV_ITEMS.map((item) => (
+        {items.map((item) => (
           <button
             key={item.key}
             onClick={() => onNavigate(item.key)}
@@ -37,7 +49,7 @@ export default function Sidebar({ view, onNavigate, user, onLogout }) {
         {user && (
           <div className="text-xs text-[#657069]">
             <div className="font-semibold text-[#18241e] truncate">{user.nombre || user.usuario}</div>
-            <div className="truncate">{user.rol}</div>
+            <div className="truncate">{roleLabel(user.rol)}</div>
           </div>
         )}
         <button

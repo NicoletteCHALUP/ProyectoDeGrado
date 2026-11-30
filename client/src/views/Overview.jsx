@@ -1,9 +1,21 @@
 import CampaignCard from '../components/CampaignCard.jsx'
+import { canCreateCampaign } from '../permissions.js'
 
-export default function Overview({ campaigns, reports, locales, onNavigate, onNewCampaign, onTest, onChanged }) {
+export default function Overview({
+  campaigns,
+  reports,
+  locales,
+  capabilities = [],
+  onNavigate,
+  onNewCampaign,
+  onEdit,
+  onTest,
+  onChanged,
+}) {
   const published = campaigns.filter((c) => c.estado === 'PUBLICADA').length
   const totalSessions = reports.reduce((acc, r) => acc + (r.sessions || 0), 0)
   const totalCta = reports.reduce((acc, r) => acc + (r.ctaClicks || 0), 0)
+  const mayCreate = canCreateCampaign(capabilities)
 
   return (
     <div className="space-y-8">
@@ -15,12 +27,14 @@ export default function Overview({ campaigns, reports, locales, onNavigate, onNe
           Crea, publica y mide campañas de imagen objetivo con seguimiento 8th Wall.
         </p>
         <div className="flex flex-wrap gap-3 mt-6">
-          <button
-            onClick={onNewCampaign}
-            className="px-4 py-2.5 rounded-xl bg-[#d8e9b4] text-[#1b4332] text-sm font-bold hover:bg-white transition"
-          >
-            + Nueva campaña
-          </button>
+          {mayCreate && (
+            <button
+              onClick={onNewCampaign}
+              className="px-4 py-2.5 rounded-xl bg-[#d8e9b4] text-[#1b4332] text-sm font-bold hover:bg-white transition"
+            >
+              + Nueva campaña
+            </button>
+          )}
           <button
             onClick={() => onNavigate('howtotest')}
             className="px-4 py-2.5 rounded-xl border border-white/30 text-white text-sm font-semibold hover:bg-white/10 transition"
@@ -45,11 +59,18 @@ export default function Overview({ campaigns, reports, locales, onNavigate, onNe
           </button>
         </div>
         {campaigns.length === 0 ? (
-          <EmptyState onNewCampaign={onNewCampaign} />
+          <EmptyState mayCreate={mayCreate} onNewCampaign={onNewCampaign} />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {campaigns.slice(0, 4).map((c) => (
-              <CampaignCard key={`${c.campaign_id}-${c.version}`} campaign={c} onEdit={() => {}} onTest={onTest} onChanged={onChanged} />
+              <CampaignCard
+                key={`${c.campaign_id}-${c.version}`}
+                campaign={c}
+                capabilities={capabilities}
+                onEdit={onEdit}
+                onTest={onTest}
+                onChanged={onChanged}
+              />
             ))}
           </div>
         )}
@@ -68,13 +89,15 @@ function Kpi({ label, value, sub }) {
   )
 }
 
-function EmptyState({ onNewCampaign }) {
+function EmptyState({ mayCreate, onNewCampaign }) {
   return (
     <div className="card p-10 text-center">
       <p className="text-[#657069]">No hay campañas todavía.</p>
-      <button onClick={onNewCampaign} className="btn-primary px-4 py-2 rounded-xl text-sm font-semibold mt-4">
-        Crear la primera campaña
-      </button>
+      {mayCreate && (
+        <button onClick={onNewCampaign} className="btn-primary px-4 py-2 rounded-xl text-sm font-semibold mt-4">
+          Crear la primera campaña
+        </button>
+      )}
     </div>
   )
 }

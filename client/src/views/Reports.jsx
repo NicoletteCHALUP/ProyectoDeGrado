@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api.js'
+import { hasCapability } from '../permissions.js'
 
-export default function Reports({ reports, onRefresh }) {
+export default function Reports({ reports, capabilities = [], onRefresh }) {
+  const mayViewAllVersions = hasCapability(capabilities, 'viewAllVersions')
   const [rows, setRows] = useState(reports || [])
   const [includeAll, setIncludeAll] = useState(false)
   const [campaignFilter, setCampaignFilter] = useState('ALL')
@@ -87,9 +89,11 @@ export default function Reports({ reports, onRefresh }) {
           <button onClick={onRefresh} className="px-4 py-2.5 rounded-xl bg-white border border-[#dcdad2] text-sm font-semibold hover:bg-[#f4f3ee]">
             Actualizar
           </button>
-          <button onClick={toggleVersions} className="px-4 py-2.5 rounded-xl bg-white border border-[#dcdad2] text-sm font-semibold hover:bg-[#f4f3ee]">
-            {includeAll ? 'Solo última versión' : 'Ver todas las versiones'}
-          </button>
+          {mayViewAllVersions && (
+            <button onClick={toggleVersions} className="px-4 py-2.5 rounded-xl bg-white border border-[#dcdad2] text-sm font-semibold hover:bg-[#f4f3ee]">
+              {includeAll ? 'Solo última versión' : 'Ver todas las versiones'}
+            </button>
+          )}
           <button onClick={exportCsv} className="btn-primary px-4 py-2.5 rounded-xl text-sm font-bold">
             Exportar CSV
           </button>

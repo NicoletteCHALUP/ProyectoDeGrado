@@ -82,6 +82,7 @@ export const api = {
     return data
   },
   me: () => request('/api/v1/auth/me'),
+  capabilities: () => request('/api/v1/auth/capabilities'),
   logout: async () => {
     try {
       await request('/api/v1/auth/logout', { method: 'POST' })
@@ -123,6 +124,7 @@ export const api = {
     request(`/api/v1/admin/reports${allVersions ? '?versions=all' : ''}`),
   getReport: (id, version) =>
     request(`/api/v1/admin/reports/${encodeURIComponent(id)}${version ? `?version=${version}` : ''}`),
+  adminHealth: () => request('/api/v1/admin/health'),
 }
 
 // Normaliza rutas de assets a absolutas (relativas a la raíz del servidor).
