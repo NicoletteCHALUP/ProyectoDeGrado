@@ -7,12 +7,32 @@
  */
 const assert = require('assert')
 const { execSync } = require('child_process')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const sharp = require('sharp')
 const { PaseoAranjuezCoreService } = require('../src/server/core-service')
 const { newPrismaClient } = require('../src/server/db')
 const { hashPassword, verifyPassword } = require('../src/server/auth')
 const { build8thWallTargetMetadata } = require('../scripts/prepare-image-targets')
 
 const TEST_DATABASE_URL = 'file:./test.db'
+const QR_TEST_WIDTH = 800
+const QR_TEST_HEIGHT = 600
+const QR_TEST_POSTER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${QR_TEST_WIDTH}" height="${QR_TEST_HEIGHT}">
+  <rect width="${QR_TEST_WIDTH}" height="${QR_TEST_HEIGHT}" fill="#ffffff" />
+  <rect x="0" y="0" width="120" height="120" fill="#000000" />
+  <rect x="180" y="80" width="400" height="220" fill="#1b4332" />
+</svg>`
+
+function samplePixel(raw, channels, width, x, y) {
+  const offset = (y * width + x) * channels
+  return [raw[offset], raw[offset + 1], raw[offset + 2]]
+}
+
+function brightness(pixel) {
+  return pixel.reduce((sum, channel) => sum + channel, 0) / 3
+}
 
 function prepareTestDatabase() {
   // Aplica las migraciones a una base de datos SQLite de prueba aislada.
@@ -385,6 +405,149 @@ async function runValidationSuite() {
       () => service.saveCampaign(baseCampaign({ campaign_id: 'CMP-GER-BORRADOR' }), 'GERENCIA'),
       /Solo Dirección de Marketing/i
     )
+  })
+
+  // PRUEBA 22: URL pública del QR apunta directamente a la experiencia AR
+  await recordTest('TC-22', 'Construir la URL AR del QR con la base pública y el ID codificado', async () => {
+    const { campaignArUrl } = await import('../src/server/poster-qr.mjs')
+    assert.strictEqual(
+      campaignArUrl('CMP-QR-01', 'https://webar.ejemplo.test/'),
+      'https://webar.ejemplo.test/ar/CMP-QR-01'
+    )
+    assert.strictEqual(campaignArUrl('camp/qr 1', ''), '/ar/camp%2Fqr%201')
+  })
+
+  // PRUEBA 23: QR camuflado en la franja inferior, legible y sin tapar el tracking superior
+  await recordTest('TC-23', 'Incrustar un QR legible en la franja inferior del afiche', async () => {
+    const { composePosterWithQr } = await import('../src/server/poster-qr.mjs')
+    const poster = await sharp(Buffer.from(QR_TEST_POSTER_SVG)).png().toBuffer()
+    const composed = await composePosterWithQr({
+      buffer: poster,
+      campaignId: 'CMP-COMPOSE-QR',
+      baseUrl: 'https://webar.ejemplo.test',
+    })
+
+    assert.strictEqual(composed.url, 'https://webar.ejemplo.test/ar/CMP-COMPOSE-QR')
+    const meta = await sharp(composed.buffer).metadata()
+    assert.strictEqual(meta.width, QR_TEST_WIDTH)
+    assert.strictEqual(meta.height, QR_TEST_HEIGHT)
+    assert.ok(composed.layout.stripHeight <= QR_TEST_HEIGHT * 0.3, 'La franja no debe superar el 30 % del afiche')
+    assert.ok(
+      composed.layout.boxSize + composed.layout.labelHeight + 2 * composed.layout.pad <= composed.layout.stripHeight,
+      'El QR y su etiqueta deben caber en la franja inferior'
+    )
+
+    const { data: raw, info } = await sharp(composed.buffer).raw().toBuffer({ resolveWithObject: true })
+    const qrLeft = composed.layout.qrLeft + composed.layout.quietZone
+    const qrTop = composed.layout.qrTop + composed.layout.quietZone
+    let darkModule = null
+    let lightModule = null
+    for (let y = 0; y < composed.modules.size && (!darkModule || !lightModule); y++) {
+      for (let x = 0; x < composed.modules.size; x++) {
+        const value = composed.modules.data[y * composed.modules.size + x]
+        if (value === 1 && !darkModule) darkModule = [x, y]
+        if (value === 0 && !lightModule) lightModule = [x, y]
+        if (darkModule && lightModule) break
+      }
+    }
+    assert.ok(darkModule && lightModule, 'La matriz QR debe tener módulos claros y oscuros')
+    const centerOf = ([x, y]) => [
+      Math.floor(qrLeft + (x + 0.5) * composed.layout.moduleSize),
+      Math.floor(qrTop + (y + 0.5) * composed.layout.moduleSize),
+    ]
+    const darkPixel = samplePixel(raw, info.channels, QR_TEST_WIDTH, ...centerOf(darkModule))
+    const lightPixel = samplePixel(raw, info.channels, QR_TEST_WIDTH, ...centerOf(lightModule))
+    assert.ok(brightness(darkPixel) < 120, 'Un módulo oscuro debe conservar contraste oscuro')
+    assert.ok(brightness(lightPixel) > 200, 'Un módulo claro debe conservar contraste claro')
+
+    const originalRaw = await sharp(poster).raw().toBuffer({ resolveWithObject: true })
+    assert.deepStrictEqual(
+      samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, 20, 20),
+      samplePixel(raw, info.channels, QR_TEST_WIDTH, 20, 20),
+      'El área superior usada para tracking no debe modificarse'
+    )
+  })
+
+  // PRUEBA 24: el target se regenera desde el afiche final y guarda la URL del QR
+  await recordTest('TC-24', 'Regenerar el image target desde el afiche con QR y persistir su URL', async () => {
+    const { composePosterWithQr } = await import('../src/server/poster-qr.mjs')
+    const targetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webar-qr-'))
+    try {
+      const serviceQr = new PaseoAranjuezCoreService(prisma, { targetsDir })
+      const poster = await sharp(Buffer.from(QR_TEST_POSTER_SVG)).png().toBuffer()
+      const created = await serviceQr.createImageTarget({
+        buffer: poster,
+        mimeType: 'image/png',
+        sizeBytes: poster.length,
+        originalName: 'afiche-con-qr.png',
+        campaignId: 'CMP-SERVICIO-QR',
+        baseUrl: 'https://webar.ejemplo.test',
+      })
+
+      assert.strictEqual(created.qrAccessUrl, 'https://webar.ejemplo.test/ar/CMP-SERVICIO-QR')
+      const originalFile = path.join(targetsDir, path.basename(created.originalPath))
+      assert.ok(fs.existsSync(originalFile), 'El target debe conservar el afiche final con QR')
+      const expected = await composePosterWithQr({
+        buffer: poster,
+        campaignId: 'CMP-SERVICIO-QR',
+        baseUrl: 'https://webar.ejemplo.test',
+      })
+      const saved = await sharp(originalFile).metadata()
+      assert.strictEqual(saved.width, QR_TEST_WIDTH)
+      assert.strictEqual(saved.height, QR_TEST_HEIGHT)
+
+      const savedRaw = await sharp(originalFile).raw().toBuffer({ resolveWithObject: true })
+      const qrLeft = expected.layout.qrLeft + expected.layout.quietZone + expected.layout.moduleSize / 2
+      const qrTop = expected.layout.qrTop + expected.layout.quietZone + expected.layout.moduleSize / 2
+      const darkPixel = samplePixel(
+        savedRaw.data,
+        savedRaw.info.channels,
+        QR_TEST_WIDTH,
+        Math.floor(qrLeft),
+        Math.floor(qrTop)
+      )
+      assert.ok(brightness(darkPixel) < 200, 'El afiche guardado debe contener los módulos del QR')
+
+      await service.saveCampaign(
+        baseCampaign({
+          campaign_id: 'CMP-SERVICIO-QR',
+          target: {
+            target_id: 'TGT-QR',
+            nombre_tecnico: 'afiche-con-qr',
+            image_path: created.imagePath,
+            qr_access_url: created.qrAccessUrl,
+            properties: {},
+          },
+        }),
+        'DIRECCION_MARKETING'
+      )
+      const campaigns = await service.listCampaigns()
+      const found = campaigns.find((c) => c.campaign_id === 'CMP-SERVICIO-QR')
+      assert.strictEqual(found.targets[0].qr_access_url, created.qrAccessUrl)
+    } finally {
+      fs.rmSync(targetsDir, { recursive: true, force: true })
+    }
+  })
+
+  // PRUEBA 25: un afiche sin campaña destino no puede generar un QR directo
+  await recordTest('TC-25', 'Rechazar afiches sin identificador de campaña para evitar QR genéricos', async () => {
+    const targetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webar-qr-'))
+    try {
+      const serviceQr = new PaseoAranjuezCoreService(prisma, { targetsDir })
+      const poster = await sharp(Buffer.from(QR_TEST_POSTER_SVG)).png().toBuffer()
+      await assert.rejects(
+        () =>
+          serviceQr.createImageTarget({
+            buffer: poster,
+            mimeType: 'image/png',
+            sizeBytes: poster.length,
+            originalName: 'afiche-sin-campana.png',
+          }),
+        /identificador de campaña/i
+      )
+    } finally {
+      fs.rmSync(targetsDir, { recursive: true, force: true })
+    }
   })
 
   await prisma.$disconnect()
