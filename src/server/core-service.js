@@ -19,6 +19,14 @@ const {
   validateDateQuery,
 } = require('./validation')
 
+let posterQrModule = null
+function loadPosterQr() {
+  if (!posterQrModule) {
+    posterQrModule = import('./poster-qr.mjs')
+  }
+  return posterQrModule
+}
+
 const EVENT_TYPES = new Set([
   'SESSION_OPEN',
   'CAMERA_READY',
@@ -150,8 +158,10 @@ function publicCampaignUrl(campaignId) {
 }
 
 class PaseoAranjuezCoreService {
-  constructor(prismaClient = null) {
+  constructor(prismaClient = null, { targetsDir = TARGETS_DIR, mediaDir = MEDIA_DIR } = {}) {
     this.prisma = prismaClient || getPrismaClient()
+    this.targetsDir = targetsDir
+    this.mediaDir = mediaDir
   }
 
   /**
@@ -420,7 +430,7 @@ class PaseoAranjuezCoreService {
   async listImageTargets() {
     let files = []
     try {
-      files = fs.readdirSync(TARGETS_DIR)
+      files = fs.readdirSync(this.targetsDir)
     } catch {
       return []
     }
@@ -429,7 +439,7 @@ class PaseoAranjuezCoreService {
       if (!file.endsWith('.json')) continue
       const name = file.replace(/\.json$/, '')
       try {
-        const raw = JSON.parse(fs.readFileSync(path.join(TARGETS_DIR, file), 'utf-8'))
+        const raw = JSON.parse(fs.readFileSync(path.join(this.targetsDir, file), 'utf-8'))
         const resources = raw.resources || {}
         const luminanceFile = resources.luminanceImage || `${name}_luminance.png`
         const imagePath = normalizeTargetAsset(raw.imagePath, luminanceFile)
@@ -454,11 +464,14 @@ class PaseoAranjuezCoreService {
   }
 
   /**
-   * Genera un nuevo image target 8th Wall a partir de una imagen subida.
-   * Utiliza el CLI oficial (@8thwall/image-target-cli) para producir el JSON
-   * de metadata y los recursos (luminancia, miniatura, recorte y original).
+   * Genera un nuevo image target 8th Wall a partir de un afiche subido.
+   * Primero incrusta en la franja inferior el QR que abre directamente la
+   * campaña y después regenera metadata, luminancia, miniatura, recorte y
+   * original desde esa imagen definitiva: así el afiche impreso y el target
+   * usado por 8th Wall son exactamente el mismo.
    */
-  async createImageTarget({ buffer, mimeType, sizeBytes, originalName }) {
+  async createImageTarget({ buffer, mimeType, sizeBytes, originalName, campaignId, baseUrl }) {
+    const cleanCampaignId = validateCampaignIdParam(campaignId)
     const safeBase = this.sanitizeFilename(originalName || 'afiche').replace(/\.[^.]+$/, '') || 'afiche'
     const name = `target_${Date.now()}_${safeBase}`
     const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : null
@@ -467,7 +480,9 @@ class PaseoAranjuezCoreService {
     }
 
     const sharp = await import('sharp').then((m) => m.default)
-    const image = sharp(buffer)
+    const { composePosterWithQr } = await loadPosterQr()
+    const composed = await composePosterWithQr({ buffer, campaignId: cleanCampaignId, baseUrl })
+    const image = sharp(composed.buffer)
     const meta = await image.metadata()
     const magicBytes = Array.from(buffer.subarray(0, 16))
 
@@ -485,13 +500,13 @@ class PaseoAranjuezCoreService {
 
     const sourceIsLandscape = meta.width >= meta.height
     const crop = { type: 'PLANAR', geometry: getDefaultCrop(meta, sourceIsLandscape) }
-    await applyCrop(image, crop, TARGETS_DIR, name, true)
+    await applyCrop(image, crop, this.targetsDir, name, true)
 
-    const dataPath = path.join(TARGETS_DIR, `${name}.json`)
+    const dataPath = path.join(this.targetsDir, `${name}.json`)
     const data = JSON.parse(fs.readFileSync(dataPath, 'utf-8'))
     const resources = data.resources || {}
     const luminanceFile = resources.luminanceImage || `${name}_luminance.png`
-    const contrastScore = await computeContrastScore(path.join(TARGETS_DIR, luminanceFile))
+    const contrastScore = await computeContrastScore(path.join(this.targetsDir, luminanceFile))
     return {
       name: data.name || name,
       type: data.type || 'PLANAR',
@@ -500,6 +515,7 @@ class PaseoAranjuezCoreService {
       originalPath: normalizeTargetAsset(null, resources.originalImage || `${name}_original.png`),
       resources,
       thumbnail: normalizeTargetAsset(null, resources.thumbnailImage || `${name}_thumbnail.png`),
+      qrAccessUrl: composed.url,
       contrastScore,
       contrast_score: contrastScore,
     }
@@ -540,8 +556,8 @@ class PaseoAranjuezCoreService {
       height: extra.height,
     })
 
-    await fs.promises.mkdir(MEDIA_DIR, { recursive: true })
-    await fs.promises.writeFile(path.join(MEDIA_DIR, filename), buffer)
+    await fs.promises.mkdir(this.mediaDir, { recursive: true })
+    await fs.promises.writeFile(path.join(this.mediaDir, filename), buffer)
 
     return {
       url: `/media/${filename}`,
@@ -620,7 +636,7 @@ class PaseoAranjuezCoreService {
 
   readTargetMetadata(target) {
     const name = safeTargetName(target.nombre_tecnico || target.target_id)
-    const filePath = path.join(TARGETS_DIR, `${name}.json`)
+    const filePath = path.join(this.targetsDir, `${name}.json`)
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
       const resources = raw.resources || {}

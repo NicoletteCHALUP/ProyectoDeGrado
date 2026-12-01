@@ -17,8 +17,8 @@ const { hashPassword, verifyPassword } = require('../src/server/auth')
 const { build8thWallTargetMetadata } = require('../scripts/prepare-image-targets')
 
 const TEST_DATABASE_URL = 'file:./test.db'
-const QR_TEST_WIDTH = 800
-const QR_TEST_HEIGHT = 600
+const QR_TEST_WIDTH = 600
+const QR_TEST_HEIGHT = 800
 const QR_TEST_POSTER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${QR_TEST_WIDTH}" height="${QR_TEST_HEIGHT}">
   <rect width="${QR_TEST_WIDTH}" height="${QR_TEST_HEIGHT}" fill="#ffffff" />
   <rect x="0" y="0" width="120" height="120" fill="#000000" />

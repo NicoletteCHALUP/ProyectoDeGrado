@@ -8,7 +8,17 @@ const fs = require('fs')
 const express = require('express')
 const cors = require('cors')
 const multer = require('multer')
-const QRCode = require('qrcode')
+let posterQrModule = null
+function loadPosterQr() {
+  if (!posterQrModule) {
+    posterQrModule = import('./poster-qr.mjs')
+  }
+  return posterQrModule
+}
+
+function requestBaseUrl(req) {
+  return String(process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '')
+}
 const { PaseoAranjuezCoreService } = require('./core-service')
 const { signToken, requireAuth } = require('./auth')
 const { capabilitiesFor } = require('./permissions')
@@ -138,15 +148,11 @@ function createServer(service = new PaseoAranjuezCoreService()) {
     try {
       const result = await service.getActiveCampaignForVisitor(req.params.campaignId)
       if (!result.found) return res.status(404).json({ error: 'Campaña no registrada.' })
-      const base = String(process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '')
-      const targetUrl = `${base}/ar/${encodeURIComponent(req.params.campaignId)}`
-      const size = Math.min(1024, Math.max(128, Number(req.query.size) || 512))
-      const buffer = await QRCode.toBuffer(targetUrl, {
-        type: 'png',
-        width: size,
-        margin: 2,
-        errorCorrectionLevel: 'M',
-        color: { dark: '#1b4332', light: '#ffffff' },
+      const { qrPngForCampaign } = await loadPosterQr()
+      const { buffer } = await qrPngForCampaign({
+        campaignId: req.params.campaignId,
+        baseUrl: requestBaseUrl(req),
+        size: req.query.size,
       })
       res.setHeader('Content-Type', 'image/png')
       res.setHeader('Cache-Control', 'public, max-age=3600')
@@ -260,6 +266,8 @@ function createServer(service = new PaseoAranjuezCoreService()) {
         mimeType: req.file.mimetype,
         sizeBytes: req.file.size,
         originalName: req.file.originalname,
+        campaignId: req.body.campaignId,
+        baseUrl: requestBaseUrl(req),
       })
       return res.status(201).json(target)
     } catch (err) {
