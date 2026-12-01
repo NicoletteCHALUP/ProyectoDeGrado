@@ -487,6 +487,9 @@ async function runValidationSuite() {
       assert.strictEqual(created.qrAccessUrl, 'https://webar.ejemplo.test/ar/CMP-SERVICIO-QR')
       const originalFile = path.join(targetsDir, path.basename(created.originalPath))
       assert.ok(fs.existsSync(originalFile), 'El target debe conservar el afiche final con QR')
+      const metadataFile = fs.readdirSync(targetsDir).find((file) => file.endsWith('.json'))
+      const metadata = JSON.parse(fs.readFileSync(path.join(targetsDir, metadataFile), 'utf-8'))
+      assert.strictEqual(metadata.qrAccessUrl, created.qrAccessUrl)
       const expected = await composePosterWithQr({
         buffer: poster,
         campaignId: 'CMP-SERVICIO-QR',

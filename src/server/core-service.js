@@ -455,6 +455,7 @@ class PaseoAranjuezCoreService {
           resources,
           contrastScore,
           contrast_score: contrastScore,
+          qrAccessUrl: raw.qrAccessUrl || undefined,
         })
       } catch {
         /* archivo de metadata corrupto, se omite */
@@ -504,6 +505,8 @@ class PaseoAranjuezCoreService {
 
     const dataPath = path.join(this.targetsDir, `${name}.json`)
     const data = JSON.parse(fs.readFileSync(dataPath, 'utf-8'))
+    data.qrAccessUrl = composed.url
+    fs.writeFileSync(dataPath, JSON.stringify(data, null, 2))
     const resources = data.resources || {}
     const luminanceFile = resources.luminanceImage || `${name}_luminance.png`
     const contrastScore = await computeContrastScore(path.join(this.targetsDir, luminanceFile))
