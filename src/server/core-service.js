@@ -466,8 +466,8 @@ class PaseoAranjuezCoreService {
 
   /**
    * Genera un nuevo image target 8th Wall a partir de un afiche subido.
-   * Primero incrusta en la franja inferior el QR que abre directamente la
-   * campaña y después regenera metadata, luminancia, miniatura, recorte y
+   * Primero incrusta al pie un panel compacto con el QR que abre directamente
+   * la campaña y después regenera metadata, luminancia, miniatura, recorte y
    * original desde esa imagen definitiva: así el afiche impreso y el target
    * usado por 8th Wall son exactamente el mismo.
    */
