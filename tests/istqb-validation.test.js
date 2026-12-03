@@ -23,6 +23,7 @@ const QR_TEST_POSTER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${QR_
   <rect width="${QR_TEST_WIDTH}" height="${QR_TEST_HEIGHT}" fill="#ffffff" />
   <rect x="0" y="0" width="120" height="120" fill="#000000" />
   <rect x="180" y="80" width="400" height="220" fill="#1b4332" />
+  <rect x="0" y="${QR_TEST_HEIGHT - 260}" width="${QR_TEST_WIDTH}" height="260" fill="#1b4332" />
 </svg>`
 
 function samplePixel(raw, channels, width, x, y) {
@@ -32,6 +33,11 @@ function samplePixel(raw, channels, width, x, y) {
 
 function brightness(pixel) {
   return pixel.reduce((sum, channel) => sum + channel, 0) / 3
+}
+
+function hexToRgb(hex) {
+  const clean = String(hex).replace('#', '')
+  return [0, 2, 4].map((offset) => parseInt(clean.slice(offset, offset + 2), 16))
 }
 
 function prepareTestDatabase() {
@@ -417,8 +423,8 @@ async function runValidationSuite() {
     assert.strictEqual(campaignArUrl('camp/qr 1', ''), '/ar/camp%2Fqr%201')
   })
 
-  // PRUEBA 23: QR camuflado en la franja inferior, legible y sin tapar el tracking superior
-  await recordTest('TC-23', 'Incrustar un QR legible en la franja inferior del afiche', async () => {
+  // PRUEBA 23: QR camuflado en un panel inferior que se adapta al fondo, sin banda
+  await recordTest('TC-23', 'Integrar un QR legible en el afiche sin banda blanca', async () => {
     const { composePosterWithQr } = await import('../src/server/poster-qr.mjs')
     const poster = await sharp(Buffer.from(QR_TEST_POSTER_SVG)).png().toBuffer()
     const composed = await composePosterWithQr({
@@ -431,15 +437,73 @@ async function runValidationSuite() {
     const meta = await sharp(composed.buffer).metadata()
     assert.strictEqual(meta.width, QR_TEST_WIDTH)
     assert.strictEqual(meta.height, QR_TEST_HEIGHT)
-    assert.ok(composed.layout.stripHeight <= QR_TEST_HEIGHT * 0.3, 'La franja no debe superar el 30 % del afiche')
-    assert.ok(
-      composed.layout.boxSize + composed.layout.labelHeight + 2 * composed.layout.pad <= composed.layout.stripHeight,
-      'El QR y su etiqueta deben caber en la franja inferior'
-    )
+
+    const layout = composed.layout
+    assert.ok(layout.panelSize <= QR_TEST_WIDTH * 0.26, 'El panel no debe cubrir más del 26 % del ancho')
+    assert.ok(layout.panelSize <= QR_TEST_HEIGHT * 0.3, 'El panel no debe superar el 30 % del afiche')
+    assert.ok(layout.panelTop + layout.panelSize <= QR_TEST_HEIGHT, 'El panel debe quedar dentro del afiche')
+    assert.ok(layout.quietZone >= 2 * layout.moduleSize, 'Debe conservarse la zona tranquila del QR')
+    assert.ok(layout.moduleSize >= 2, 'Cada módulo debe medir al menos 2 px para poder escanearse')
 
     const { data: raw, info } = await sharp(composed.buffer).raw().toBuffer({ resolveWithObject: true })
-    const qrLeft = composed.layout.qrLeft + composed.layout.quietZone
-    const qrTop = composed.layout.qrTop + composed.layout.quietZone
+    const originalRaw = await sharp(poster).raw().toBuffer({ resolveWithObject: true })
+
+    // El área superior de tracking no se toca.
+    assert.deepStrictEqual(
+      samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, 20, 20),
+      samplePixel(raw, info.channels, QR_TEST_WIDTH, 20, 20),
+      'El área superior usada para tracking no debe modificarse'
+    )
+
+    // No hay banda: el fondo del afiche se conserva fuera del panel.
+    const outsidePanel = [
+      [10, QR_TEST_HEIGHT - 10],
+      [QR_TEST_WIDTH - 10, QR_TEST_HEIGHT - 10],
+      [10, Math.max(0, layout.panelTop - 6)],
+    ]
+    for (const [x, y] of outsidePanel) {
+      assert.deepStrictEqual(
+        samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, x, y),
+        samplePixel(raw, info.channels, QR_TEST_WIDTH, x, y),
+        `El píxel (${x}, ${y}) fuera del panel debe conservar el fondo original`
+      )
+    }
+
+    // Ninguna fila completa se cubre: solo cambia el rectángulo del panel.
+    for (let y = 0; y < QR_TEST_HEIGHT; y += 7) {
+      for (let x = 0; x < QR_TEST_WIDTH; x += 7) {
+        const insidePanel =
+          x >= layout.panelLeft - 1 &&
+          x <= layout.panelLeft + layout.panelSize + 1 &&
+          y >= layout.panelTop - 1 &&
+          y <= layout.panelTop + layout.panelSize + 1
+        if (insidePanel) continue
+        assert.deepStrictEqual(
+          samplePixel(raw, info.channels, QR_TEST_WIDTH, x, y),
+          samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, x, y),
+          `El píxel (${x}, ${y}) debe quedar intacto: no debe existir una banda`
+        )
+      }
+    }
+
+    // El panel toma el color del fondo (verde), no un blanco genérico.
+    const panelPixel = samplePixel(
+      raw,
+      info.channels,
+      QR_TEST_WIDTH,
+      layout.qrLeft - Math.max(1, Math.floor(layout.quietZone / 2)),
+      layout.qrTop + Math.floor(layout.qrSize / 2)
+    )
+    assert.ok(panelPixel[1] > panelPixel[0], 'El panel debe conservar la dominante verdosa del fondo')
+    assert.ok(panelPixel[1] > panelPixel[2], 'El panel debe conservar la dominante verdosa del fondo')
+    assert.ok(
+      Math.min(...panelPixel) < 235,
+      'El panel no debe ser una banda blanca pura'
+    )
+
+    // El QR mantiene contraste real para escanearse.
+    const qrLeft = layout.qrLeft
+    const qrTop = layout.qrTop
     let darkModule = null
     let lightModule = null
     for (let y = 0; y < composed.modules.size && (!darkModule || !lightModule); y++) {
@@ -452,20 +516,15 @@ async function runValidationSuite() {
     }
     assert.ok(darkModule && lightModule, 'La matriz QR debe tener módulos claros y oscuros')
     const centerOf = ([x, y]) => [
-      Math.floor(qrLeft + (x + 0.5) * composed.layout.moduleSize),
-      Math.floor(qrTop + (y + 0.5) * composed.layout.moduleSize),
+      Math.floor(qrLeft + (x + 0.5) * layout.moduleSize),
+      Math.floor(qrTop + (y + 0.5) * layout.moduleSize),
     ]
     const darkPixel = samplePixel(raw, info.channels, QR_TEST_WIDTH, ...centerOf(darkModule))
     const lightPixel = samplePixel(raw, info.channels, QR_TEST_WIDTH, ...centerOf(lightModule))
-    assert.ok(brightness(darkPixel) < 120, 'Un módulo oscuro debe conservar contraste oscuro')
-    assert.ok(brightness(lightPixel) > 200, 'Un módulo claro debe conservar contraste claro')
-
-    const originalRaw = await sharp(poster).raw().toBuffer({ resolveWithObject: true })
-    assert.deepStrictEqual(
-      samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, 20, 20),
-      samplePixel(raw, info.channels, QR_TEST_WIDTH, 20, 20),
-      'El área superior usada para tracking no debe modificarse'
-    )
+    assert.ok(brightness(darkPixel) < 90, 'Un módulo oscuro debe conservar contraste oscuro')
+    assert.ok(brightness(lightPixel) > 165, 'Un módulo claro debe conservar contraste claro')
+    const contrast = (brightness(lightPixel) + 5) / (brightness(darkPixel) + 5)
+    assert.ok(contrast >= 4.5, `El contraste del QR debe ser suficiente (actual ${contrast.toFixed(2)}:1)`)
   })
 
   // PRUEBA 24: el target se regenera desde el afiche final y guarda la URL del QR
