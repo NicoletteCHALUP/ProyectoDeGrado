@@ -423,9 +423,9 @@ async function runValidationSuite() {
     assert.strictEqual(campaignArUrl('camp/qr 1', ''), '/ar/camp%2Fqr%201')
   })
 
-  // PRUEBA 23: QR camuflado en un panel inferior que se adapta al fondo, sin banda
+  // PRUEBA 23: QR camuflado en un sello inferior derecho que se adapta al fondo, sin banda
   await recordTest('TC-23', 'Integrar un QR legible en el afiche sin banda blanca', async () => {
-    const { composePosterWithQr } = await import('../src/server/poster-qr.mjs')
+    const { composePosterWithQr, computeQrLayout } = await import('../src/server/poster-qr.mjs')
     const poster = await sharp(Buffer.from(QR_TEST_POSTER_SVG)).png().toBuffer()
     const composed = await composePosterWithQr({
       buffer: poster,
@@ -439,11 +439,28 @@ async function runValidationSuite() {
     assert.strictEqual(meta.height, QR_TEST_HEIGHT)
 
     const layout = composed.layout
-    assert.ok(layout.panelSize <= QR_TEST_WIDTH * 0.26, 'El panel no debe cubrir más del 26 % del ancho')
-    assert.ok(layout.panelSize <= QR_TEST_HEIGHT * 0.3, 'El panel no debe superar el 30 % del afiche')
-    assert.ok(layout.panelTop + layout.panelSize <= QR_TEST_HEIGHT, 'El panel debe quedar dentro del afiche')
+    assert.ok(layout.panelSize <= QR_TEST_WIDTH * 0.18, 'El sello no debe superar el 18 % del ancho')
+    assert.ok(layout.panelSize <= QR_TEST_HEIGHT * 0.2, 'El sello no debe superar el 20 % del alto')
+    assert.ok(
+      Math.abs(layout.panelLeft + layout.panelSize + layout.margin - QR_TEST_WIDTH) <= 1,
+      'El sello debe quedar alineado al borde derecho'
+    )
+    assert.ok(
+      Math.abs(layout.panelTop + layout.panelSize + layout.margin - QR_TEST_HEIGHT) <= 1,
+      'El sello debe quedar alineado al borde inferior'
+    )
     assert.ok(layout.quietZone >= 2 * layout.moduleSize, 'Debe conservarse la zona tranquila del QR')
     assert.ok(layout.moduleSize >= 2, 'Cada módulo debe medir al menos 2 px para poder escanearse')
+
+    // En un afiche de 1280 px el sello debe imprimirse con módulos grandes.
+    const printLayout = computeQrLayout({
+      width: 1280,
+      height: 1707,
+      moduleCount: composed.modules.size,
+    })
+    assert.ok(printLayout.moduleSize >= 5, 'En un afiche real el módulo debe medir al menos 5 px')
+    const printedQrCm = (printLayout.qrSize / 1280) * 30
+    assert.ok(printedQrCm >= 3, `El QR impreso en 30 cm debe medir al menos 3 cm (actual ${printedQrCm.toFixed(1)} cm)`)
 
     const { data: raw, info } = await sharp(composed.buffer).raw().toBuffer({ resolveWithObject: true })
     const originalRaw = await sharp(poster).raw().toBuffer({ resolveWithObject: true })
@@ -455,29 +472,29 @@ async function runValidationSuite() {
       'El área superior usada para tracking no debe modificarse'
     )
 
-    // No hay banda: el fondo del afiche se conserva fuera del panel.
-    const outsidePanel = [
-      [10, QR_TEST_HEIGHT - 10],
-      [QR_TEST_WIDTH - 10, QR_TEST_HEIGHT - 10],
-      [10, Math.max(0, layout.panelTop - 6)],
-    ]
-    for (const [x, y] of outsidePanel) {
-      assert.deepStrictEqual(
-        samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, x, y),
-        samplePixel(raw, info.channels, QR_TEST_WIDTH, x, y),
-        `El píxel (${x}, ${y}) fuera del panel debe conservar el fondo original`
-      )
-    }
+    // No hay banda: el fondo se conserva fuera del sello y su sombra.
+    const [outsideX, outsideY] = [10, QR_TEST_HEIGHT - 10]
+    assert.deepStrictEqual(
+      samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, outsideX, outsideY),
+      samplePixel(raw, info.channels, QR_TEST_WIDTH, outsideX, outsideY),
+      `El píxel (${outsideX}, ${outsideY}) fuera del sello debe conservar el fondo original`
+    )
+    assert.deepStrictEqual(
+      samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, 10, Math.max(0, layout.panelTop - 6)),
+      samplePixel(raw, info.channels, QR_TEST_WIDTH, 10, Math.max(0, layout.panelTop - 6)),
+      'La esquina inferior izquierda debe quedar intacta'
+    )
 
-    // Ninguna fila completa se cubre: solo cambia el rectángulo del panel.
+    // El cambio se limita a la esquina inferior derecha, incluida la sombra.
+    const shadowPad = layout.shadowOffset + layout.shadowBlur * 2 + 2
     for (let y = 0; y < QR_TEST_HEIGHT; y += 7) {
       for (let x = 0; x < QR_TEST_WIDTH; x += 7) {
-        const insidePanel =
-          x >= layout.panelLeft - 1 &&
-          x <= layout.panelLeft + layout.panelSize + 1 &&
-          y >= layout.panelTop - 1 &&
-          y <= layout.panelTop + layout.panelSize + 1
-        if (insidePanel) continue
+        const nearSeal =
+          x >= layout.panelLeft - shadowPad &&
+          x <= layout.panelLeft + layout.panelSize + shadowPad &&
+          y >= layout.panelTop - shadowPad &&
+          y <= layout.panelTop + layout.panelSize + shadowPad
+        if (nearSeal) continue
         assert.deepStrictEqual(
           samplePixel(raw, info.channels, QR_TEST_WIDTH, x, y),
           samplePixel(originalRaw.data, originalRaw.info.channels, QR_TEST_WIDTH, x, y),
