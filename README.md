@@ -13,7 +13,7 @@ Stack: **React + Vite** (frontend), **Express** (backend REST), **Prisma + SQLit
 - `src/server/validation.js`: reglas y mensajes de validación del servidor para login, locales, campañas, archivos y parámetros.
 - `src/server/permissions.js`: matriz única de permisos por rol (RBAC).
 - `src/server/core-service.js`: reglas de campañas, validación de archivos, image targets, telemetría y los 7 indicadores operativos (Tabla 2.7).
-- `src/server/poster-qr.mjs`: genera localmente el QR de acceso AR y lo incrusta en un panel compacto al pie del afiche antes de regenerar el image target.
+- `src/server/poster-qr.mjs`: genera localmente el QR de acceso AR y lo incrusta en un sello compacto en la esquina inferior derecha antes de regenerar el image target.
 - `src/server/app.js`: API REST (pública, autenticación, administración y telemetría), QR público, rate limiting y cabeceras de seguridad.
 - `client/src/validation.js`: validación de formularios en el cliente con avisos por campo.
 - `client/src/permissions.js`: utilidades de interfaz que consumen los permisos devueltos por la API.
@@ -82,9 +82,9 @@ No uses `http://<IP-LAN>:5173` para la experiencia AR: el navegador bloqueará l
 ## Experiencia pública y QR
 
 - Cada campaña tiene una URL pública: `/ar/<campaignId>` (también se acepta `/?campaign=<campaignId>`).
-- Al generar un afiche se integra un QR al pie, dentro de un panel compacto y redondeado, con el ID de la campaña destino. El image target 8th Wall se regenera desde ese afiche final, de modo que el póster impreso y el objetivo de seguimiento son el mismo archivo.
+- Al generar un afiche se integra un sello compacto con el QR en la **esquina inferior derecha**, con el ID de la campaña destino. El image target 8th Wall se regenera desde ese afiche final, de modo que el póster impreso y el objetivo de seguimiento son el mismo archivo.
 - En el formulario de campaña el ID se asigna automáticamente. En la vista **Producción AR** debes escribir el mismo ID que tendrá la campaña antes de subir el afiche.
-- El QR se genera localmente con `qrcode` (sin APIs externas) y usa corrección de errores M, zona tranquila y contraste suficiente. No hay banda blanca: el panel toma el color medio del fondo inferior, lo aclara solo lo necesario para escanear y deja intacto el resto del afiche, incluida el área superior de tracking.
+- El QR se genera localmente con `qrcode` (sin APIs externas) y usa corrección de errores M, zona tranquila y contraste suficiente. El sello ocupa alrededor del 17 % del ancho y se calcula para impresión: en un afiche de 30 cm el QR mide unos 4 cm y cada módulo más de 1 mm, sin banda blanca y sin tocar el área superior de tracking.
 - El QR suelto sigue disponible en `GET /api/v1/public/campaigns/<campaignId>/qr?size=512` y se puede descargar desde el modal del afiche.
 - Configura `PUBLIC_BASE_URL` con la URL HTTPS pública **antes de generar los afiches** para que los QR impresos apunten al dominio correcto. Si cambias esa URL, vuelve a generar el afiche y su image target.
 - Sin `PUBLIC_BASE_URL`, los afiches demo se generan con `http://localhost:5173` y el servidor usa el host de la petición para el QR suelto.
