@@ -16,6 +16,7 @@ import { fileURLToPath } from 'url'
 import sharp from 'sharp'
 import { applyCrop } from '@8thwall/image-target-cli/src/apply.js'
 import { getDefaultCrop } from '@8thwall/image-target-cli/src/crop.js'
+import { composePosterWithQr } from '../src/server/poster-qr.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -94,6 +95,7 @@ function buildPromoPanelSvg({ title, body, accent }) {
 const TARGETS = [
   {
     name: 'cafe_altura',
+    campaignId: 'camp-cafe-altura',
     label: 'CAFÉ ALTURA',
     tagline: '2 x 1 CAPUCHINOS',
     seed: 101,
@@ -101,6 +103,7 @@ const TARGETS = [
   },
   {
     name: 'iconic_models',
+    campaignId: 'camp-iconic',
     label: 'ICONIC MODELS',
     tagline: 'NUEVA COLECCIÓN',
     seed: 202,
@@ -116,28 +119,41 @@ async function sourceImageFor(target) {
       const buf = await fs.readFile(p)
       const meta = await sharp(buf).metadata()
       if (meta.width >= 480 && meta.height >= 640) {
-        return sharp(buf)
+        return buf
       }
     } catch {
       /* no existe, seguimos al procedural */
     }
   }
   const svg = buildPosterSvg(target)
-  const png = await sharp(Buffer.from(svg), { density: 96 }).png().toBuffer()
-  return sharp(png)
+  return sharp(Buffer.from(svg), { density: 96 }).png().toBuffer()
 }
 
 async function main() {
   await fs.mkdir(TARGETS_DIR, { recursive: true })
   await fs.mkdir(MEDIA_DIR, { recursive: true })
 
+  const baseUrl = String(process.env.PUBLIC_BASE_URL || 'http://localhost:5173').replace(/\/+$/, '')
+  if (!process.env.PUBLIC_BASE_URL) {
+    console.warn('[aviso] PUBLIC_BASE_URL no está definido; los QR demo apuntan a http://localhost:5173.')
+  }
+
   for (const target of TARGETS) {
-    const rawImage = await sourceImageFor(target)
+    const source = await sourceImageFor(target)
+    const poster = await composePosterWithQr({
+      buffer: source,
+      campaignId: target.campaignId,
+      baseUrl,
+    })
+    const rawImage = sharp(poster.buffer)
     const meta = await rawImage.metadata()
     const sourceIsLandscape = meta.width >= meta.height
     const crop = { type: 'PLANAR', geometry: getDefaultCrop(meta, sourceIsLandscape) }
     const result = await applyCrop(rawImage, crop, TARGETS_DIR, target.name, true)
-    console.log(`[target] ${target.name} -> ${result.dataPath}`)
+    const data = JSON.parse(await fs.readFile(result.dataPath, 'utf-8'))
+    data.qrAccessUrl = poster.url
+    await fs.writeFile(result.dataPath, `${JSON.stringify(data, null, 2)}\n`)
+    console.log(`[target] ${target.name} -> ${result.dataPath} (QR ${poster.url})`)
 
     // Overlay promocional (contenido AR)
     const promoPng = await sharp(Buffer.from(buildPromoPanelSvg(target.promo)), { density: 96 })

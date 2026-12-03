@@ -18,6 +18,7 @@
     "thumbnailImage": "cafe_altura_thumbnail.png",
     "luminanceImage": "cafe_altura_luminance.png"
   },
-  "created": 1794365336868,
-  "updated": 1794365336868
+  "created": 1796267445979,
+  "updated": 1796267445979,
+  "qrAccessUrl": "http://localhost:5173/ar/camp-cafe-altura"
 }

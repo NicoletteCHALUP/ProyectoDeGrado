@@ -11,7 +11,7 @@ const { PrismaClient } = require('@prisma/client')
 const { hashPassword } = require('../src/server/auth')
 
 const prisma = new PrismaClient()
-const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
+const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || 'http://localhost:5173').replace(/\/+$/, '')
 
 function readTargetMetadata(name) {
   const p = path.join(__dirname, '..', 'image-targets', `${name}.json`)
@@ -144,7 +144,7 @@ async function main() {
         originalPath,
         propertiesJson,
         contrastScore: 86,
-        qrAccessUrl: `${PUBLIC_BASE_URL}/ar/${encodeURIComponent(campaignId)}`,
+        qrAccessUrl: targetMeta.qrAccessUrl || `${PUBLIC_BASE_URL}/ar/${encodeURIComponent(campaignId)}`,
       },
     })
 

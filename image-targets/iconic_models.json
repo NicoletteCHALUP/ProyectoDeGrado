@@ -18,6 +18,7 @@
     "thumbnailImage": "iconic_models_thumbnail.png",
     "luminanceImage": "iconic_models_luminance.png"
   },
-  "created": 1794365337290,
-  "updated": 1794365337290
+  "created": 1796267446528,
+  "updated": 1796267446528,
+  "qrAccessUrl": "http://localhost:5173/ar/camp-iconic"
 }
