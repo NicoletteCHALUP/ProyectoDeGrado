@@ -49,7 +49,7 @@ export default function PosterModal({ campaign, onBack, onClose }) {
             <div className="text-center sm:text-left space-y-1">
               <div className="font-semibold text-[#18241e] text-sm">QR de acceso AR</div>
               <p className="text-xs text-[#657069]">
-                El afiche descargable ya incluye este QR en un panel al pie, integrado al color del fondo. También puedes descargarlo por separado para pruebas o piezas adicionales; abre <code>/ar/{campaign.campaign_id}</code>.
+                El afiche descargable ya incluye este QR en un sello compacto alineado a la esquina inferior derecha, integrado al color del fondo. También puedes descargarlo por separado para pruebas o piezas adicionales; abre <code>/ar/{campaign.campaign_id}</code>.
               </p>
               <a
                 href={qrSrc}
