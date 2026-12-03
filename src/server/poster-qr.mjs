@@ -2,10 +2,12 @@
  * ============================================================================
  * QR DE ACCESO AR INCRUSTADO EN EL AFICHE
  * Generación local (sin APIs externas) con `qrcode` + composición con `sharp`.
- * El QR ya no ocupa una banda de ancho completo: se dibuja en un panel
- * redondeado y compacto cuya luz y oscuridad se derivan del fondo inferior del
- * afiche. Así se integra al diseño, pero conserva contraste suficiente para
- * escanearse desde otro teléfono.
+ * El QR ya no ocupa una banda de ancho completo: se dibuja en un sello
+ * redondeado, compacto y alineado a la esquina inferior derecha. Su luz y su
+ * oscuridad se derivan del fondo de esa esquina, y el tamaño se calcula para
+ * que impreso conserve módulos grandes. Así se integra al diseño sin banda
+ * blanca, pero mantiene contraste suficiente para escanearse desde otro
+ * teléfono.
  * ============================================================================
  */
 import QRCode from 'qrcode'
@@ -68,22 +70,26 @@ function darkenUntil(rgb, target) {
 }
 
 /**
- * Calcula un panel compacto, no una banda: el QR se dimensiona en píxeles
- * enteros y se reservan 2 módulos de zona tranquila alrededor.
+ * Calcula un sello compacto en la esquina inferior derecha. El QR se
+ * dimensiona en píxeles enteros y reserva 2 módulos de zona tranquila. El
+ * tamaño se define como proporción del ancho para que, impreso, el módulo
+ * conserve varios milímetros y siga siendo legible sin dominar el afiche.
  */
+export const QR_PANEL_WIDTH_RATIO = 0.17
+
 export function computeQrLayout({ width, height, moduleCount }) {
-  const margin = Math.max(14, Math.round(width * 0.035))
-  const padding = Math.max(8, Math.round(width * 0.009))
+  const margin = Math.max(16, Math.round(width * 0.03))
+  const padding = Math.max(6, Math.round(width * 0.008))
   const maxPanel = Math.min(
-    Math.round(width * 0.24),
-    Math.max(120, Math.round(height * 0.22))
+    Math.round(width * QR_PANEL_WIDTH_RATIO),
+    Math.max(96, Math.round(height * 0.15))
   )
   const usable = Math.max(20, maxPanel - 2 * padding)
   const moduleSize = Math.max(1, Math.min(10, Math.floor(usable / (moduleCount + 4))))
   const qrSize = moduleCount * moduleSize
   const quietZone = 2 * moduleSize
   const panelSize = qrSize + 2 * quietZone + 2 * padding
-  const panelLeft = Math.round((width - panelSize) / 2)
+  const panelLeft = Math.max(0, width - margin - panelSize)
   const panelTop = Math.max(0, height - margin - panelSize)
 
   return {
@@ -97,7 +103,9 @@ export function computeQrLayout({ width, height, moduleCount }) {
     panelTop,
     qrLeft: panelLeft + padding + quietZone,
     qrTop: panelTop + padding + quietZone,
-    radius: Math.max(10, Math.round(panelSize * 0.12)),
+    radius: Math.max(8, Math.round(panelSize * 0.1)),
+    shadowOffset: Math.max(2, Math.round(panelSize * 0.025)),
+    shadowBlur: Math.max(4, Math.round(panelSize * 0.05)),
   }
 }
 
@@ -129,6 +137,13 @@ async function samplePanelColor(buffer, layout, sourceWidth, sourceHeight) {
 function panelSvg(layout, panelHex, borderHex) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.panelSize}" height="${layout.panelSize}" viewBox="0 0 ${layout.panelSize} ${layout.panelSize}">
   <rect x="0.5" y="0.5" width="${layout.panelSize - 1}" height="${layout.panelSize - 1}" rx="${layout.radius}" fill="${panelHex}" stroke="${borderHex}" stroke-width="1" />
+</svg>`
+}
+
+/** Sombra suave y difusa que despega el sello del fondo sin dibujar una caja. */
+function shadowSvg(layout) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.panelSize}" height="${layout.panelSize}" viewBox="0 0 ${layout.panelSize} ${layout.panelSize}">
+  <rect x="2" y="2" width="${layout.panelSize - 4}" height="${layout.panelSize - 4}" rx="${layout.radius}" fill="#000000" fill-opacity="0.28" />
 </svg>`
 }
 
@@ -174,8 +189,18 @@ export async function composePosterWithQr({ buffer, campaignId, baseUrl = '' }) 
     .png()
     .toBuffer()
 
+  const shadowPng = await sharp(Buffer.from(shadowSvg(layout)))
+    .blur(layout.shadowBlur)
+    .png()
+    .toBuffer()
+
   const composed = await source
     .composite([
+      {
+        input: shadowPng,
+        top: layout.panelTop + layout.shadowOffset,
+        left: layout.panelLeft + layout.shadowOffset,
+      },
       { input: Buffer.from(panelSvg(layout, panelHex, borderHex)), top: layout.panelTop, left: layout.panelLeft },
       { input: quietQrPng, top: layout.qrTop - layout.quietZone, left: layout.qrLeft - layout.quietZone },
     ])
