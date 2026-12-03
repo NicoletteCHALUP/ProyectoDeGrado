@@ -47,9 +47,9 @@ export default function PosterModal({ campaign, onBack, onClose }) {
           <div className="w-full rounded-xl border border-[#e6e4dc] bg-[#f8f7f3] p-4 flex flex-col sm:flex-row items-center gap-4">
             <img src={qrSrc} alt={`Código QR de ${campaign.nombre}`} className="w-32 h-32 rounded-lg bg-white p-1" />
             <div className="text-center sm:text-left space-y-1">
-              <div className="font-semibold text-[#18241e] text-sm">QR de acceso público</div>
+              <div className="font-semibold text-[#18241e] text-sm">QR de acceso AR</div>
               <p className="text-xs text-[#657069]">
-                Escanéalo desde un teléfono para abrir la experiencia en <code>/ar/{campaign.campaign_id}</code>.
+                El afiche descargable ya incluye este QR en su franja inferior. También puedes descargarlo por separado para pruebas o piezas adicionales; abre <code>/ar/{campaign.campaign_id}</code>.
               </p>
               <a
                 href={qrSrc}
