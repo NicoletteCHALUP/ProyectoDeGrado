@@ -137,7 +137,7 @@ export default function Assets({ capabilities = [], showToast }) {
                 className="w-full px-3 py-2 rounded-xl border border-[#dcdad2] text-sm focus:outline-none focus:ring-2 focus:ring-[#1b4332]/20"
               />
               <p className="text-[11px] text-[#657069]">
-                El QR de la franja inferior abrirá <code>/ar/{campaignId.trim() || 'ID-campaña'}</code>. Usa el mismo ID al crear la campaña.
+                El QR integrado al pie abrirá <code>/ar/{campaignId.trim() || 'ID-campaña'}</code>. Usa el mismo ID al crear la campaña.
               </p>
             </div>
             <input ref={targetRef} type="file" accept="image/png,image/jpeg" className="hidden" onChange={handleTarget} />
