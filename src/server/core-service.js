@@ -506,7 +506,7 @@ class PaseoAranjuezCoreService {
     const dataPath = path.join(this.targetsDir, `${name}.json`)
     const data = JSON.parse(fs.readFileSync(dataPath, 'utf-8'))
     data.qrAccessUrl = composed.url
-    fs.writeFileSync(dataPath, JSON.stringify(data, null, 2))
+    fs.writeFileSync(dataPath, `${JSON.stringify(data, null, 2)}\n`)
     const resources = data.resources || {}
     const luminanceFile = resources.luminanceImage || `${name}_luminance.png`
     const contrastScore = await computeContrastScore(path.join(this.targetsDir, luminanceFile))
